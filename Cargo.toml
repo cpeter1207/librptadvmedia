@@ -1,0 +1,25 @@
+[package]
+name = "librptadvmedia"
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-2.0-or-later"
+description = "Source-rate media preparation ABI for rpt_advanced"
+repository = "https://github.com/cpeter1207/librptadvmedia"
+publish = false
+
+[lib]
+name = "rptadvmedia"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+bindgen = "=0.72.1"
+
+[profile.release]
+codegen-units = 1
+debug = 1
+lto = "thin"
+panic = "abort"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
