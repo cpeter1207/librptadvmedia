@@ -4,7 +4,7 @@ includedir=${prefix}/include
 abi_version=@ABI_VERSION@
 
 Name: librptadvmedia
-Description: Source-rate media preparation ABI for rpt_advanced
+Description: Media preparation and Fluent catalog APIs for rpt_advanced
 Version: @VERSION@
 Libs: -L${libdir} -lrptadvmedia
 Cflags: -I${includedir}

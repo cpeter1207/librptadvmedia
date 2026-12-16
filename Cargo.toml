@@ -1,16 +1,21 @@
 [package]
 name = "librptadvmedia"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-2.0-or-later"
-description = "Source-rate media preparation ABI for rpt_advanced"
+description = "Media preparation and Fluent catalog APIs for rpt_advanced"
 repository = "https://github.com/cpeter1207/librptadvmedia"
 publish = false
 
 [lib]
 name = "rptadvmedia"
 crate-type = ["cdylib"]
+
+[dependencies]
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+unic-langid = "0.9"
 
 [build-dependencies]
 bindgen = "=0.72.1"

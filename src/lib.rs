@@ -1,4 +1,4 @@
-//! Source-rate media preparation for non-real-time callers.
+//! Control-plane media preparation and Fluent catalog rendering.
 use std::{
     ffi::{c_char, c_void},
     ptr,
@@ -11,6 +11,8 @@ pub mod ffi {
 }
 
 use ffi::*;
+mod catalog;
+pub mod messages;
 mod provider;
 use provider::{NativeMediaPreparer, ProviderStream, Request};
 
@@ -161,3 +163,7 @@ static API: rptadv_media_descriptor = rptadv_media_descriptor {
 pub extern "C" fn rptadv_media_descriptor_v1() -> *const rptadv_media_descriptor {
     ptr::addr_of!(API)
 }
+
+#[cfg(test)]
+#[path = "tests/messages.rs"]
+mod messages_tests;
