@@ -67,12 +67,13 @@ struct rptadv_projection_messages {
     size_t count;                                /**< Number of messages. */
 };
 
-/** @brief Complete linking inputs. The selected locale comes from the prepared catalog. */
+/** @brief Complete linking inputs, including the station's selected language. */
 struct rptadv_projection_input {
     struct rptadv_projection_messages current;   /**< Effective declarations. */
     struct rptadv_projection_messages inherited; /**< Lower authored declarations. */
     const struct rptadv_catalog_text *media;     /**< IDs replaced by non-text definitions. */
     size_t media_count;                          /**< Number of removed IDs. */
+    struct rptadv_catalog_text locale;           /**< Required language for authored forms. */
 };
 
 /** @brief One top-level composition part in source order.
@@ -98,6 +99,8 @@ struct rptadv_projection_visitor {
     void (*rejected)(void *context, struct rptadv_catalog_text id,
                      struct rptadv_catalog_text locale, struct rptadv_catalog_text attribute,
                      uint32_t inherited);
+    /** @brief Optional notice for an explicitly empty catalog binding map. */
+    void (*empty)(void *context, struct rptadv_catalog_text id, uint32_t scope);
 };
 
 /** @brief Resolved values from the current or inherited declaration scope. */
@@ -151,9 +154,27 @@ struct rptadv_media_projection_descriptor {
                        struct rptadv_projection_bindings aliases, uint32_t *morse, void **fragment);
     /** @brief Return one compiled fragment exactly once after use. Null is harmless. */
     void (*release_fragment)(void *fragment);
-    /** @brief Render via one synchronous sink call on success. Other generations are rejected. */
+    /** @brief Render via one synchronous sink call on success.
+     * Installed names work before projection. A fragment requires its owning generation.
+     */
     int32_t (*render)(const void *catalog, const struct rptadv_projection_request *request,
                       rptadv_catalog_sink sink, void *context);
+    /** @brief Compare compiled definitions, never transferring generation authority.
+     * Returns one for equivalent live definitions and zero for different or null inputs.
+     */
+    uint32_t (*fragment_eq)(const void *left, const void *right);
+    /** @brief Visit static speech cues synchronously. Spans are borrowed until return.
+     * Select by message ID or by a fragment of this generation. An empty ID and
+     * null fragment select the clock cues. Supply one non-null sink.
+     */
+    int32_t (*warmup)(const void *catalog, struct rptadv_catalog_text id, const void *fragment,
+                      void (*sink)(void *context, struct rptadv_catalog_text cue), void *context);
+    /** @brief Copy a live pattern, including a borrowed inline part, without reparsing.
+     * Release the returned owned pattern once with release_pattern.
+     */
+    int32_t (*clone_pattern)(const void *borrowed, void **out);
+    /** @brief Return one for equivalent live patterns, zero for different or null inputs. */
+    uint32_t (*pattern_eq)(const void *left, const void *right);
 };
 
 /** @brief Borrow the immutable projection descriptor until library unload. */

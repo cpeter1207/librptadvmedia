@@ -58,3 +58,9 @@ ABI tests exercise current, inherited and installed fallback bindings, invalid
 and duplicate inputs, per-attribute rejection, unavailable readings, ordered
 composition callbacks, validation and generation retirement. The independent
 C fixture also compiles and renders a fragment after releasing its pattern.
+
+Controller warmup and sentence-boundary tests now live under `src/tests`.
+Descriptor cases check long incoming text, duration joins, timeouts and
+scheduled warnings against their respective byte limits. They also exercise
+independent authored locales, empty binding scopes, retained inline patterns
+and generation checks when comparing and warming fragments.

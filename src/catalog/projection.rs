@@ -147,7 +147,11 @@ unsafe fn decode_messages(input: rptadv_projection_messages) -> Result<Declarati
 }
 
 unsafe fn link(candidate: Catalog, input: &rptadv_projection_input) -> Result<Catalog, i32> {
-    let locale = candidate.locale.parse().map_err(|_| INVALID)?;
+    // SAFETY: the authored language span lives through this call. It may differ
+    // from the language originally selected for the installed resources.
+    let locale = unsafe { text(&input.locale)? }
+        .parse()
+        .map_err(|_| INVALID)?;
     // SAFETY: both declaration scopes and the removed IDs stay live through linking.
     let mut declarations = unsafe { decode_messages(input.current)? };
     let inherited = unsafe { decode_messages(input.inherited)? };
@@ -169,7 +173,6 @@ unsafe fn link(candidate: Catalog, input: &rptadv_projection_input) -> Result<Ca
     }
     Ok(Catalog {
         renderer,
-        locale: candidate.locale,
         linked: Some(Linked {
             generation: Arc::new(()),
             declarations,
@@ -247,6 +250,12 @@ unsafe fn visit(
             ),
         ] {
             for (id, items) in messages {
+                if items.is_empty()
+                    && let Some(empty) = visitor.empty
+                {
+                    // SAFETY: the visitor borrows the identifier only until return.
+                    unsafe { empty(context, view(id), scope) };
+                }
                 send(id, scope, items);
             }
         }
@@ -338,7 +347,7 @@ unsafe fn resolve(
     catalog: &Catalog,
     input: &rptadv_projection_request,
 ) -> Result<MessageForms, i32> {
-    catalog.projection()?;
+    // Installed names work before linking. Fragments still require the owning generation.
     if input.spoken > 1 || input.validate > 1 {
         return Err(INVALID);
     }
@@ -387,6 +396,74 @@ unsafe extern "C" fn render(
     }
 }
 
+unsafe extern "C" fn clone_pattern(borrowed: *const c_void, out: *mut *mut c_void) -> i32 {
+    // SAFETY: the caller retains the pattern during the call and owns the output slot.
+    unsafe {
+        transfer(out, || {
+            borrowed
+                .cast::<NativePattern>()
+                .as_ref()
+                .cloned()
+                .ok_or(INVALID)
+        })
+    }
+}
+
+unsafe extern "C" fn pattern_eq(left: *const c_void, right: *const c_void) -> u32 {
+    // SAFETY: both non-null patterns are borrowed until return.
+    let pair = unsafe {
+        left.cast::<NativePattern>()
+            .as_ref()
+            .zip(right.cast::<NativePattern>().as_ref())
+    };
+    pair.is_some_and(|(a, b)| a == b).into()
+}
+
+unsafe extern "C" fn fragment_eq(left: *const c_void, right: *const c_void) -> u32 {
+    // SAFETY: both non-null fragments are borrowed until return. Equality
+    // compares definitions. It cannot relax the generation check on use.
+    let pair = unsafe {
+        left.cast::<Fragment>()
+            .as_ref()
+            .zip(right.cast::<Fragment>().as_ref())
+    };
+    pair.is_some_and(|(a, b)| a.text == b.text).into()
+}
+
+unsafe extern "C" fn warmup(
+    catalog: *const c_void,
+    id: rptadv_catalog_text,
+    fragment: *const c_void,
+    sink: Option<unsafe extern "C" fn(*mut c_void, rptadv_catalog_text)>,
+    context: *mut c_void,
+) -> i32 {
+    // SAFETY: the caller retains both handles, any ID and the sink until return.
+    let (Some(catalog), Some(sink)) = (unsafe { catalog.cast::<Catalog>().as_ref() }, sink) else {
+        return INVALID;
+    };
+    let cues = match (id.len, unsafe { fragment.cast::<Fragment>().as_ref() }) {
+        (0, None) => catalog.renderer.clock_warmup(),
+        (0, Some(fragment)) => {
+            let Ok(text) = catalog.fragment(fragment) else {
+                return INVALID;
+            };
+            catalog.renderer.experimental_static_fragment(text)
+        }
+        (_, None) => {
+            let Ok(id) = (unsafe { key(&id) }) else {
+                return INVALID;
+            };
+            catalog.renderer.experimental_static_tts(id)
+        }
+        (_, Some(_)) => return INVALID,
+    };
+    for cue in cues {
+        // SAFETY: each borrowed UTF-8 span lives through the callback.
+        unsafe { sink(context, view(&cue)) };
+    }
+    RPTADV_CATALOG_OK
+}
+
 static API: rptadv_media_projection_descriptor = rptadv_media_projection_descriptor {
     struct_size: size_of::<rptadv_media_projection_descriptor>() as u32,
     abi_version: RPTADV_MEDIA_PROJECTION_ABI_VERSION,
@@ -399,6 +476,10 @@ static API: rptadv_media_projection_descriptor = rptadv_media_projection_descrip
     compile: Some(compile),
     release_fragment: Some(release_fragment),
     render: Some(render),
+    fragment_eq: Some(fragment_eq),
+    warmup: Some(warmup),
+    clone_pattern: Some(clone_pattern),
+    pattern_eq: Some(pattern_eq),
 };
 
 /// Borrow the immutable projection table while the library is loaded.

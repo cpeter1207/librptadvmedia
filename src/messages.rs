@@ -2,6 +2,7 @@
 
 /// Native Fluent parsing and composition boundaries for modular configuration.
 pub mod patterns;
+mod prewarm;
 /// Configuration preparation of native Fluent locale overlays.
 pub mod projection;
 
@@ -459,7 +460,7 @@ pub struct MessageForms {
 
 impl MessageForms {
     /// Read the matching audience form while composing localized fragments.
-    fn attribute(&self, attribute: &str) -> &str {
+    pub(crate) fn attribute(&self, attribute: &str) -> &str {
         match attribute {
             "text" => &self.text,
             "tts" => &self.tts,
@@ -883,7 +884,7 @@ impl MessageCatalog {
 
     /// Compose already-bounded fragments without applying the single-fragment limit twice.
     /// Each audience's budget includes its inputs and at most one catalog-sized literal.
-    fn format_bounded_attributes<'a>(
+    pub(crate) fn format_bounded_attributes<'a>(
         &self,
         id: &str,
         arguments: impl Fn(&str) -> FluentArgs<'a>,
@@ -1388,7 +1389,7 @@ impl Message<'_> {
     }
 }
 
-fn named_arguments<'a>(
+pub(crate) fn named_arguments<'a>(
     args: &'a BTreeMap<String, MessageArgument>,
     attribute: &str,
 ) -> FluentArgs<'a> {

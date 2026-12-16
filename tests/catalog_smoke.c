@@ -14,7 +14,8 @@ static int compatible(const struct rptadv_media_catalog_descriptor *api)
            api->abi_version == RPTADV_MEDIA_CATALOG_ABI_VERSION &&
            !memcmp(api->capability, "rptadv.catalog\0", sizeof(api->capability)) &&
            api->capture && api->release && api->prepare && api->from_sources &&
-           api->destroy && api->inspect && api->warning && api->format;
+           api->destroy && api->inspect && api->warning && api->format &&
+           api->format_bounded_attributes;
 }
 
 static void rendered(void *context, struct rptadv_catalog_forms forms)
@@ -42,10 +43,11 @@ static int check_projection(void **catalog, const struct rptadv_catalog_argument
         api->abi_version != RPTADV_MEDIA_PROJECTION_ABI_VERSION ||
         memcmp(api->capability, "rptadv.project\0", sizeof(api->capability)) ||
         !api->parse || !api->release_pattern || !api->parts || !api->project ||
-        !api->inspect || !api->compile || !api->release_fragment || !api->render) {
+        !api->inspect || !api->compile || !api->release_fragment || !api->render ||
+        !api->fragment_eq || !api->warmup || !api->clone_pattern || !api->pattern_eq) {
         return 0;
     }
-    const struct rptadv_projection_input input = {0};
+    const struct rptadv_projection_input input = {.locale = TEXT("en-US")};
     void *pattern = NULL, *fragment = NULL;
     uint32_t morse = 0;
     int calls = 0;
@@ -62,7 +64,7 @@ static int check_projection(void **catalog, const struct rptadv_catalog_argument
     const struct rptadv_projection_request request = {
         .fragment = fragment, .spoken = 1, .current = {peer, 1}
     };
-    int ok = ready && morse &&
+    int ok = ready && morse && api->fragment_eq(fragment, fragment) &&
              !api->render(*catalog, &request, rendered, &calls) && calls == 1;
     api->release_fragment(fragment);
     return ok;
@@ -103,6 +105,11 @@ int main(int argc, char **argv)
     }
     wrong = *api;
     wrong.format = NULL;
+    if (compatible(&wrong)) {
+        return 2;
+    }
+    wrong = *api;
+    wrong.format_bounded_attributes = NULL;
     if (compatible(&wrong)) {
         return 2;
     }

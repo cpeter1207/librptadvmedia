@@ -102,6 +102,15 @@ struct rptadv_media_catalog_descriptor {
     int32_t (*format)(const void *catalog, struct rptadv_catalog_text id,
                       const struct rptadv_catalog_argument *arguments, size_t count,
                       rptadv_catalog_sink sink, void *context);
+    /** @brief Join previously bounded inputs with up to 127 literal bytes per form.
+     * Only incoming-text, duration-join, repeater-timed-out and scheduled-link-change
+     * are eligible. The caller supplies the original form arguments and selectors,
+     * including the spelled source in incoming-text speech. A scheduled target
+     * remains limited to 127 bytes per form. No numeric budget is accepted.
+     */
+    int32_t (*format_bounded_attributes)(const void *catalog, struct rptadv_catalog_text id,
+                                         const struct rptadv_catalog_argument *arguments,
+                                         size_t count, rptadv_catalog_sink sink, void *context);
 };
 
 /** @brief Borrow the immutable table while librptadvmedia.so.1 is loaded. */

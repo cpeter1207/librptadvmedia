@@ -14,18 +14,15 @@ mod tests;
 
 mod projection;
 
-/// One opaque catalog v1 handle. A failed optional translation may leave no
-/// layer for the requested locale, which is still needed for authored forms.
+/// One opaque catalog v1 handle, optionally linked to authored forms.
 struct Catalog {
-    locale: String,
     renderer: MessageCatalog,
     linked: Option<projection::Linked>,
 }
 
 impl Catalog {
-    fn prepared(locale: &str, renderer: Result<MessageCatalog, CatalogError>) -> Result<Self, i32> {
+    fn prepared(renderer: Result<MessageCatalog, CatalogError>) -> Result<Self, i32> {
         Ok(Self {
-            locale: locale.into(),
             renderer: renderer.map_err(code)?,
             linked: None,
         })
@@ -110,7 +107,7 @@ unsafe extern "C" fn prepare(
                 .as_ref()
                 .ok_or(INVALID)?;
             let locale = text(&locale)?;
-            Catalog::prepared(locale, sources.catalog(locale))
+            Catalog::prepared(sources.catalog(locale))
         })
     }
 }
@@ -128,14 +125,11 @@ unsafe extern "C" fn from_sources(
                 .map_err(|_| RPTADV_CATALOG_INVALID_ENGLISH)?;
             let optional = text(&translation)?;
             let locale = text(&locale)?;
-            Catalog::prepared(
+            Catalog::prepared(MessageCatalog::from_sources(
                 locale,
-                MessageCatalog::from_sources(
-                    locale,
-                    english,
-                    (!translation.data.is_null()).then_some(optional),
-                ),
-            )
+                english,
+                (!translation.data.is_null()).then_some(optional),
+            ))
         })
     }
 }
@@ -215,6 +209,56 @@ unsafe fn arguments(
     Ok(values)
 }
 
+/// Only recognized, previously bounded inputs increase the literal budget.
+/// Selector values such as direction or position never enlarge it.
+fn compose(
+    renderer: &MessageCatalog,
+    id: &str,
+    args: &BTreeMap<String, MessageArgument>,
+) -> Result<MessageForms, i32> {
+    use crate::messages::{MAX_MESSAGE_BYTES, named_arguments};
+    let forms = |name: &str| match args.get(name) {
+        Some(MessageArgument::Forms(value)) => Ok(value),
+        _ => Err(INVALID),
+    };
+    let (left, right) = match id {
+        "incoming-text" => {
+            let budget = MAX_MESSAGE_BYTES + forms("source")?.tts.len() + forms("body")?.text.len();
+            return renderer
+                .format_bounded_attributes(
+                    id,
+                    |attribute| named_arguments(args, attribute),
+                    |_| budget,
+                )
+                .map_err(code);
+        }
+        "duration-join" => (forms("head")?, Some(forms("tail")?)),
+        "repeater-timed-out" => (forms("duration")?, None),
+        "scheduled-link-change" => {
+            let target = forms("target")?;
+            if [&target.text, &target.tts, &target.morse]
+                .iter()
+                .any(|v| v.len() > MAX_MESSAGE_BYTES)
+            {
+                return Err(RPTADV_CATALOG_TOO_LONG);
+            }
+            (target, Some(forms("time_remaining")?))
+        }
+        _ => return Err(INVALID),
+    };
+    renderer
+        .format_bounded_attributes(
+            id,
+            |attribute| named_arguments(args, attribute),
+            |attribute| {
+                MAX_MESSAGE_BYTES
+                    + left.attribute(attribute).len()
+                    + right.map_or(0, |value| value.attribute(attribute).len())
+            },
+        )
+        .map_err(code)
+}
+
 unsafe extern "C" fn format(
     catalog: *const c_void,
     id: rptadv_catalog_text,
@@ -222,6 +266,31 @@ unsafe extern "C" fn format(
     count: usize,
     sink: rptadv_catalog_sink,
     context: *mut c_void,
+) -> i32 {
+    // SAFETY: the caller retains the inputs and sink through this synchronous call.
+    unsafe { render(catalog, id, args, count, sink, context, false) }
+}
+
+unsafe extern "C" fn format_bounded_attributes(
+    catalog: *const c_void,
+    id: rptadv_catalog_text,
+    args: *const rptadv_catalog_argument,
+    count: usize,
+    sink: rptadv_catalog_sink,
+    context: *mut c_void,
+) -> i32 {
+    // SAFETY: same borrowing contract as ordinary format.
+    unsafe { render(catalog, id, args, count, sink, context, true) }
+}
+
+unsafe fn render(
+    catalog: *const c_void,
+    id: rptadv_catalog_text,
+    args: *const rptadv_catalog_argument,
+    count: usize,
+    sink: rptadv_catalog_sink,
+    context: *mut c_void,
+    composed: bool,
 ) -> i32 {
     // SAFETY: the catalog, inputs and callback remain live for this call.
     unsafe {
@@ -231,10 +300,12 @@ unsafe extern "C" fn format(
             if !identifier(id) {
                 return Err(INVALID);
             }
-            catalog
-                .renderer
-                .format_named(id, &arguments(args, count)?)
-                .map_err(code)
+            let values = arguments(args, count)?;
+            if composed {
+                compose(&catalog.renderer, id, &values)
+            } else {
+                catalog.renderer.format_named(id, &values).map_err(code)
+            }
         })
     }
 }
@@ -280,6 +351,7 @@ static API: rptadv_media_catalog_descriptor = rptadv_media_catalog_descriptor {
     inspect: Some(inspect),
     warning: Some(warning),
     format: Some(format),
+    format_bounded_attributes: Some(format_bounded_attributes),
 };
 
 /// Borrow the immutable catalog descriptor until the dynamic library is unloaded.

@@ -11,7 +11,7 @@ const NONE: rptadv_catalog_text = rptadv_catalog_text {
     data: ptr::null(),
     len: 0,
 };
-fn span(value: &str) -> rptadv_catalog_text {
+const fn span(value: &str) -> rptadv_catalog_text {
     rptadv_catalog_text {
         data: value.as_ptr(),
         len: value.len(),
@@ -37,9 +37,22 @@ fn format(
     id: &str,
     args: &[rptadv_catalog_argument],
 ) -> Result<[String; 3], i32> {
+    render(catalog, id, args, false)
+}
+fn render(
+    catalog: *const c_void,
+    id: &str,
+    args: &[rptadv_catalog_argument],
+    composed: bool,
+) -> Result<[String; 3], i32> {
+    let operation = if composed {
+        api().format_bounded_attributes
+    } else {
+        api().format
+    };
     let mut output: Vec<[String; 3]> = Vec::new();
     let code = unsafe {
-        api().format.unwrap()(
+        operation.unwrap()(
             catalog,
             span(id),
             args.as_ptr(),
@@ -55,6 +68,80 @@ fn format(
         assert!(output.is_empty());
         Err(code)
     }
+}
+
+#[test]
+fn composed_forms_allow_only_their_own_inputs_and_one_literal() {
+    let mut slot = ptr::null_mut();
+    let prepare = |slot: &mut *mut c_void, source: &str| {
+        assert_eq!(
+            unsafe { api().from_sources.unwrap()(span("en-US"), span(source), NONE, slot) },
+            0
+        );
+    };
+    prepare(&mut slot, ENGLISH);
+    let arg = |name: &str, value: &str| rptadv_catalog_argument {
+        name: span(name),
+        kind: RPTADV_CATALOG_FORMS,
+        number: 0.0,
+        forms: plain(value),
+    };
+    let body = "é".repeat(2048);
+    let mut source = arg("source", "2000");
+    source.forms.tts = span("2,0,0,0");
+    let args = [source, arg("kind", "node"), arg("body", &body)];
+    assert_eq!(
+        format(slot, "incoming-text", &args),
+        Err(RPTADV_CATALOG_TOO_LONG)
+    );
+    let text = render(slot, "incoming-text", &args, true).unwrap();
+    assert_eq!(text[1], format!("Node 2,0,0,0 says: {body}"));
+    let piece = "x".repeat(127);
+    let mut head = arg("head", &piece);
+    head.forms.tts = span("one");
+    let tail = arg("tail", "second");
+    let more = [head, tail, arg("position", "more")];
+    let duration = render(slot, "duration-join", &more, true).unwrap();
+    assert!(duration[0].len() > 127);
+    let mut joined = arg("duration", &duration[0]);
+    joined.forms.tts = span(&duration[1]);
+    joined.forms.morse = span(&duration[2]);
+    let timeout = render(slot, "repeater-timed-out", &[joined], true).unwrap();
+    assert_eq!(
+        timeout[0],
+        format!("Repeater timed out after {}.", duration[0])
+    );
+    assert_eq!(
+        timeout[1],
+        format!("Repeater timed out after {}.", duration[1])
+    );
+    joined.name = span("time_remaining");
+    let mut warning = [arg("target", &piece), arg("direction", "connect"), joined];
+    assert!(render(slot, "scheduled-link-change", &warning, true).unwrap()[0].contains(&piece));
+    warning[0].forms.tts = span(&body);
+    assert_eq!(
+        render(slot, "scheduled-link-change", &warning, true),
+        Err(RPTADV_CATALOG_TOO_LONG)
+    );
+    assert_eq!(render(slot, "no-links", &[], true), Err(INVALID));
+    assert_eq!(render(slot, "repeater-timed-out", &[], true), Err(INVALID));
+    let mut wrong = arg("duration", "");
+    wrong.kind = RPTADV_CATALOG_NUMBER;
+    assert_eq!(
+        render(slot, "repeater-timed-out", &[wrong], true),
+        Err(INVALID)
+    );
+    unsafe { api().destroy.unwrap()(slot) };
+    let oversized = ENGLISH.replace(
+        "*[more] { $head }, { $tail }",
+        &format!("*[more] {}", "E".repeat(512)),
+    );
+    prepare(&mut slot, &oversized);
+    assert_eq!(
+        render(slot, "duration-join", &more, true),
+        Err(RPTADV_CATALOG_TOO_LONG)
+    );
+    unsafe { api().destroy.unwrap()(slot) };
 }
 
 #[test]
