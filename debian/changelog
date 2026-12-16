@@ -1,3 +1,11 @@
+librptadvmedia (0.1.0~alpha2-1) trixie; urgency=medium
+
+  * Add Fluent catalog rendering and generation-bound message projections.
+  * Install both new C headers. Track symbol versions for the original
+    media descriptor and the two new interfaces without changing the SONAME.
+
+ -- Codex <codex@users.noreply.github.com>  Wed, 16 Dec 2026 14:45:00 +0000
+
 librptadvmedia (0.1.0~alpha1-1) trixie; urgency=medium
 
   * Transfer media adapter admission and source-rate streaming from Product.

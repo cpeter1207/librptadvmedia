@@ -41,7 +41,11 @@ table to the same `librptadvmedia.so.1`. The v1 media descriptor, provider
 tables, SONAME and Debian package names are unchanged. Check the new
 `rptadv_media_catalog_descriptor_v1()` symbol, full table size, version 1,
 NUL-padded `rptadv.catalog` capability and all eight functions before use.
-An earlier media-only library cannot supply this interface.
+The catalog and projection tables require `librptadvmedia-dev` and
+`librptadvmedia1` version `0.1.0~alpha2-1` or newer. Debian tracks
+the minimum version of each linked symbol. Hosts that resolve either
+new symbol at runtime must declare that minimum dependency explicitly.
+Clients using only the original media descriptor remain compatible with alpha1.
 
 * The host captures installed sources once on the control plane. Prepare each
   locale from that snapshot, including on configuration reload. Release the

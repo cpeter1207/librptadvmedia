@@ -14,7 +14,7 @@ PKG_CONFIG ?= pkg-config
 
 PACKAGE := librptadvmedia
 CRATE := rptadvmedia
-PACKAGE_VERSION ?= 0.1.0-alpha.1
+PACKAGE_VERSION ?= 0.1.0-alpha.2
 SOVERSION := 1
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -98,7 +98,7 @@ lint:
 
 static-analysis:
 	$(CARGO_CLIPPY) --all-targets --all-features -- -D warnings
-	$(CPPCHECK) --force --enable=warning,style,performance,portability \
+	$(CPPCHECK) --force --check-level=exhaustive --enable=warning,style,performance,portability \
 		--error-exitcode=1 --std=c11 -Iinclude $(C_SMOKE_SOURCE) $(CATALOG_SMOKE_SOURCE)
 
 docs: rustdoc | build
@@ -172,6 +172,7 @@ install-check: all
 	! $(READELF) -d build/stage/usr/lib/$(notdir $(LIBRARY_VERSIONED)) | grep -E 'res_usbradio.so|libportaudio.so|libasound.so|libhamlib.so|libavfilter.so'
 	test -f build/stage/usr/include/rptadvmedia/$(notdir $(HEADER))
 	test -f build/stage/usr/lib/pkgconfig/rptadvmedia.pc
+	test "$$(PKG_CONFIG_PATH=$(CURDIR)/build/stage/usr/lib/pkgconfig $(PKG_CONFIG) --modversion rptadvmedia)" = '$(PACKAGE_VERSION)'
 	test "$$(PKG_CONFIG_PATH=$(CURDIR)/build/stage/usr/lib/pkgconfig $(PKG_CONFIG) --variable=abi_version rptadvmedia)" = '$(SOVERSION)'
 	PKG_CONFIG_PATH=$(CURDIR)/build/stage/usr/lib/pkgconfig \
 		PKG_CONFIG_SYSROOT_DIR=$(CURDIR)/build/stage $(CC) -std=c11 -Wall -Wextra -Werror \
@@ -189,16 +190,18 @@ debian-package-check: dist
 	source_dir="$$build_root/$(PACKAGE)-$(PACKAGE_VERSION)"; \
 	chmod 0644 "$$source_dir"/debian/changelog "$$source_dir"/debian/control \
 		"$$source_dir"/debian/copyright "$$source_dir"/debian/*.docs \
-		"$$source_dir"/debian/*.install "$$source_dir"/debian/source/*; \
+		"$$source_dir"/debian/*.install "$$source_dir"/debian/*.symbols "$$source_dir"/debian/source/*; \
 	chmod 0755 "$$source_dir"/debian/rules; \
 	cd "$$source_dir" && dpkg-buildpackage -us -uc -b; \
 	cp "$$build_root"/*.deb "$(DEBIAN_OUTPUT_DIR)/"
 	test -f "$(DEBIAN_RUNTIME_DEB)"
 	test -f "$(DEBIAN_DEV_DEB)"
+	dpkg-deb --ctrl-tarfile "$(DEBIAN_RUNTIME_DEB)" | tar -xOf - ./symbols | cmp debian/librptadvmedia1.symbols -
 	rm -rf $(DEBIAN_STAGE)
 	mkdir -p $(DEBIAN_STAGE)
 	dpkg-deb --extract "$(DEBIAN_RUNTIME_DEB)" $(DEBIAN_STAGE)
 	dpkg-deb --extract "$(DEBIAN_DEV_DEB)" $(DEBIAN_STAGE)
+	version='$(DEBIAN_VERSION)'; test "$$(PKG_CONFIG_PATH=$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/pkgconfig $(PKG_CONFIG) --modversion rptadvmedia)" = "$${version%-*}"
 	test ! -e "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).a"
 	test -L "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).so"
 	$(READELF) -d "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).so.$(SOVERSION)" | grep -F '$(LIBRARY_BASENAME).so.$(SOVERSION)'
