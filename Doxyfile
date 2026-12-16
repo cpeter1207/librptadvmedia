@@ -1,5 +1,5 @@
 PROJECT_NAME = librptadvmedia
-PROJECT_BRIEF = Source-rate media preparation ABI for rpt_advanced
+PROJECT_BRIEF = Media preparation and Fluent catalog APIs for rpt_advanced
 INPUT = include
 RECURSIVE = YES
 WARNINGS = YES

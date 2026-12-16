@@ -27,7 +27,10 @@ LIBRARY_VERSIONED := build/$(LIBRARY_BASENAME).so.$(SOVERSION).$(PACKAGE_VERSION
 LIBRARY_SONAME := build/$(LIBRARY_BASENAME).so.$(SOVERSION)
 LIBRARY_LINK := build/$(LIBRARY_BASENAME).so
 HEADER := include/rptadvmedia/rptadvmedia.h
-RUST_SOURCES := build.rs $(HEADER) $(wildcard src/*.rs)
+CATALOG_HEADER := include/rptadvmedia/rptadvmedia_catalog.h
+PROJECTION_HEADER := include/rptadvmedia/rptadvmedia_projection.h
+PUBLIC_HEADERS := $(HEADER) $(CATALOG_HEADER) $(PROJECTION_HEADER)
+RUST_SOURCES := build.rs $(PUBLIC_HEADERS) $(wildcard src/*.rs src/messages/*.rs src/catalog/*.rs)
 ADAPTER_LIBDIR ?= /usr/lib/$(shell dpkg-architecture -qDEB_HOST_MULTIARCH)/rpt_advanced
 ADAPTER_FLAGS = -L$(ADAPTER_LIBDIR) -lrptadv_file_adapter -lrptadv_speech_adapter
 export LIBRARY_PATH := $(ADAPTER_LIBDIR)$(if $(LIBRARY_PATH),:$(LIBRARY_PATH))
@@ -36,6 +39,10 @@ PC_TEMPLATE := rptadvmedia.pc.in
 PC_FILE := build/rptadvmedia.pc
 C_SMOKE_SOURCE := tests/descriptor_smoke.c
 C_SMOKE_BINARY := build/descriptor-smoke
+CATALOG_SMOKE_SOURCE := tests/catalog_smoke.c
+CATALOG_SMOKE_BINARY := build/catalog-smoke
+RPTADV_TEST_PACKAGE_DIR ?= /usr/share/rpt-advanced/messages/v1
+ENGLISH := $(RPTADV_TEST_PACKAGE_DIR)/en-US.ftl
 DEBIAN_VERSION = $(shell dpkg-parsechangelog -S Version)
 DEBIAN_ARCH = $(shell dpkg-architecture -qDEB_HOST_ARCH)
 DEBIAN_MULTIARCH = $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
@@ -92,7 +99,7 @@ lint:
 static-analysis:
 	$(CARGO_CLIPPY) --all-targets --all-features -- -D warnings
 	$(CPPCHECK) --force --enable=warning,style,performance,portability \
-		--error-exitcode=1 --std=c11 -Iinclude $(C_SMOKE_SOURCE)
+		--error-exitcode=1 --std=c11 -Iinclude $(C_SMOKE_SOURCE) $(CATALOG_SMOKE_SOURCE)
 
 docs: rustdoc | build
 	$(DOXYGEN) Doxyfile
@@ -103,8 +110,13 @@ rustdoc:
 
 test:
 	$(CARGO) test --all-targets --locked
-	$(MAKE) $(C_SMOKE_BINARY)
+	$(MAKE) $(C_SMOKE_BINARY) $(CATALOG_SMOKE_BINARY)
 	./$(C_SMOKE_BINARY)
+	./$(CATALOG_SMOKE_BINARY) "$(ENGLISH)"
+
+$(CATALOG_SMOKE_BINARY): $(CATALOG_SMOKE_SOURCE) $(CATALOG_HEADER) $(PROJECTION_HEADER) $(LIBRARY_LINK) | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude $< -Lbuild \
+		-l$(CRATE) -Wl,-rpath,'$$ORIGIN' -o $@
 
 $(C_SMOKE_BINARY): $(C_SMOKE_SOURCE) $(HEADER) $(LIBRARY_LINK) | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude $< -Lbuild \
@@ -133,8 +145,20 @@ install: all $(PC_FILE)
 	install -m 0755 $(LIBRARY_VERSIONED) $(DESTDIR)$(LIBDIR)/
 	ln -sf $(notdir $(LIBRARY_VERSIONED)) $(DESTDIR)$(LIBDIR)/$(notdir $(LIBRARY_SONAME))
 	ln -sf $(notdir $(LIBRARY_SONAME)) $(DESTDIR)$(LIBDIR)/$(notdir $(LIBRARY_LINK))
-	install -m 0644 $(HEADER) $(DESTDIR)$(PREFIX)/include/rptadvmedia/
+	install -m 0644 $(PUBLIC_HEADERS) $(DESTDIR)$(PREFIX)/include/rptadvmedia/
 	install -m 0644 $(PC_FILE) $(DESTDIR)$(LIBDIR)/pkgconfig/
+
+# The standalone validator needs neither file nor speech provider symbols.
+# $(1) is the installed root and $(2) is its architecture-specific library directory.
+define check_catalog
+	cmp $(CATALOG_HEADER) $(1)/usr/include/rptadvmedia/$(notdir $(CATALOG_HEADER))
+	cmp $(PROJECTION_HEADER) $(1)/usr/include/rptadvmedia/$(notdir $(PROJECTION_HEADER))
+	$(READELF) --dyn-syms --wide $(2)/$(notdir $(LIBRARY_SONAME)) | grep -w rptadv_media_catalog_descriptor_v1
+	$(READELF) --dyn-syms --wide $(2)/$(notdir $(LIBRARY_SONAME)) | grep -w rptadv_media_projection_descriptor_v1
+	$(CC) -std=c11 -Wall -Wextra -Werror -I$(1)/usr/include $(CATALOG_SMOKE_SOURCE) \
+		-L$(2) -l$(CRATE) -o $(1)/catalog-smoke
+	LD_LIBRARY_PATH="$(2):$$LD_LIBRARY_PATH" $(1)/catalog-smoke "$(ENGLISH)"
+endef
 
 install-check: all
 	rm -rf build/stage
@@ -154,6 +178,7 @@ install-check: all
 		$(C_SMOKE_SOURCE) $$(PKG_CONFIG_PATH=$(CURDIR)/build/stage/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(CURDIR)/build/stage $(PKG_CONFIG) --cflags --libs rptadvmedia) \
 		$(ADAPTER_FLAGS) -Wl,-rpath,$(CURDIR)/build/stage/usr/lib -o build/stage/descriptor-smoke
 	LD_LIBRARY_PATH="$(CURDIR)/build/stage/usr/lib:$$LD_LIBRARY_PATH" build/stage/descriptor-smoke
+	$(call check_catalog,$(CURDIR)/build/stage,$(CURDIR)/build/stage/usr/lib)
 
 debian-package-check: dist
 	rm -rf $(DEBIAN_SOURCE_PARENT) $(DEBIAN_STAGE)
@@ -183,6 +208,7 @@ debian-package-check: dist
 		$(C_SMOKE_SOURCE) $$(PKG_CONFIG_PATH=$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(CURDIR)/$(DEBIAN_STAGE) $(PKG_CONFIG) --cflags --libs rptadvmedia) \
 		$(ADAPTER_FLAGS) -Wl,-rpath,$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH) -o $(DEBIAN_STAGE)/descriptor-smoke
 	LD_LIBRARY_PATH="$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH):$$LD_LIBRARY_PATH" $(DEBIAN_STAGE)/descriptor-smoke
+	$(call check_catalog,$(CURDIR)/$(DEBIAN_STAGE),$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH))
 
 dist: | build
 	rm -rf build/dist

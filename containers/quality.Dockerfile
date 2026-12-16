@@ -12,8 +12,8 @@ ENV RUSTUP_HOME=/opt/rustup
 ENV CARGO_HOME=/opt/cargo
 ENV PATH=/opt/cargo/bin:${PATH}
 
-# Use the controller's signed APT feed for both ABI 3 providers. Resolve all
-# four packages from a single authenticated index on the native target.
+# Use the controller's signed APT feed for both ABI 3 providers. Resolve
+# the SDKs and test catalog from one authenticated index on the native target.
 RUN <<'APT'
 #!/bin/bash
 set -euo pipefail
@@ -40,12 +40,16 @@ options=(-o "Dir::Etc::sourcelist=$temporary/sources.list"
 apt-get "${options[@]}" update
 apt-get "${options[@]}" -o APT::Get::AllowUnauthenticated=false download \
     librptadv-file-adapter-dev librptadv-file-adapter2 \
-    librptadv-speech-adapter-dev librptadv-speech-adapter2
+    librptadv-speech-adapter-dev librptadv-speech-adapter2 rpt-advanced-lang-en-us
 apt-get install -y --no-install-recommends ./*.deb
 for provider in file speech; do
     version=$(dpkg-query -W -f='${Version}' "librptadv-$provider-adapter-dev")
     dpkg --compare-versions "$version" ge 0.1.0~alpha30-1
 done
+locale_version=$(dpkg-query -W -f='${Version}' rpt-advanced-lang-en-us)
+dpkg --compare-versions "$locale_version" ge 1.0.0-1
+dpkg --compare-versions "$locale_version" lt 2~
+test -s /usr/share/rpt-advanced/messages/v1/en-US.ftl
 cmp /usr/include/rpt_advanced/{file,speech}/rptadv_media_types.h
 rm -rf /var/lib/apt/lists/*
 APT

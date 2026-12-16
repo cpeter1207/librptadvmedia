@@ -31,3 +31,27 @@ The C smoke test exercises both installed DSOs through the same public
 v1 descriptor before installation, after staging, and in the built Debian
 packages. Production accepts the caller's tables and has no static copy
 of either adapter.
+
+## Fluent contract
+
+The source-owned image also installs the signed
+`rpt-advanced-lang-en-us` package (`>= 1.0.0-1`, `<< 2~`) for tests. The
+host using installed sources retains the runtime dependency. Neither the
+runtime nor development library package owns a language file. Rust tests
+include the external fixture only in test builds. An isolated build can
+set `RPTADV_TEST_PACKAGE_DIR` to the absolute v1 directory from an extracted
+package. Production always reads the standard versioned directory.
+
+The transferred tests cover the full built-in contract, partial overlays,
+typed values, duration bounds, invalid forms, generation retention, wording
+replacement and rollback. The pattern and projection tests preserve native
+reference validation, cycle checks, inherited argument scopes and fallback.
+The separate C fixture links only the media library. The test, staged install,
+Debian and distribution checks compile it against the corresponding headers
+and render the supplied language pack without relying on its exact wording.
+
+The projection table uses the same prepared catalog ownership contract. Its
+ABI tests exercise current, inherited and installed fallback bindings, invalid
+and duplicate inputs, per-attribute rejection, unavailable readings, ordered
+composition callbacks, validation and generation retirement. The independent
+C fixture also compiles and renders a fragment after releasing its pattern.

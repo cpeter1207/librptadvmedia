@@ -5,6 +5,8 @@ Maintainer: Chris Peterson <cpeter1207@users.noreply.github.com>
 Build-Depends: cargo (>= 1.88) | cargo-web (>= 1.88), debhelper-compat (= 13), pkg-config, libclang-dev,
  librptadv-file-adapter-dev (>= 0.1.0~alpha30-1),
  librptadv-speech-adapter-dev (>= 0.1.0~alpha30-1),
+ rpt-advanced-lang-en-us (>= 1.0.0-1) <!nocheck>,
+ rpt-advanced-lang-en-us (<< 2~) <!nocheck>,
  rustc (>= 1.88) | rustc-web (>= 1.88)
 Standards-Version: 4.7.2
 Homepage: https://github.com/cpeter1207/librptadvmedia
@@ -15,7 +17,8 @@ Architecture: any
 Multi-Arch: same
 Depends: ${misc:Depends}, ${shlibs:Depends}
 Description: source-rate media preparation for rpt_advanced
- Validates file and speech providers and controls incremental streams.
+ Validates file and speech providers, controls incremental streams and
+ validates and renders versioned Fluent catalogs for the calling host.
 
 Package: librptadvmedia-dev
 Architecture: any
@@ -24,5 +27,5 @@ Depends: ${misc:Depends}, librptadvmedia1 (= ${binary:Version}),
  librptadv-file-adapter-dev (>= 0.1.0~alpha30-1),
  librptadv-speech-adapter-dev (>= 0.1.0~alpha30-1)
 Description: development files for rpt_advanced media preparation
- Public C header and pkg-config metadata for dynamic consumers of the
+ Public C headers and pkg-config metadata for dynamic consumers of the
  portable media preparation ABI.

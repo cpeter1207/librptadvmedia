@@ -3,9 +3,16 @@ use std::{env, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=RPTADV_INCLUDE_DIR");
+    // Test builds read the installed language package or its extracted staging directory.
+    println!("cargo:rerun-if-env-changed=RPTADV_TEST_PACKAGE_DIR");
+    let package = env::var("RPTADV_TEST_PACKAGE_DIR")
+        .unwrap_or_else(|_| "/usr/share/rpt-advanced/messages/v1".into());
+    println!("cargo:rustc-env=RPTADV_TEST_PACKAGE_DIR={package}");
     let include = env::var("RPTADV_INCLUDE_DIR").unwrap_or_else(|_| "/usr/include".into());
     bindgen::Builder::default()
         .header("include/rptadvmedia/rptadvmedia.h")
+        .header("include/rptadvmedia/rptadvmedia_catalog.h")
+        .header("include/rptadvmedia/rptadvmedia_projection.h")
         .clang_arg(format!("-I{include}"))
         .allowlist_type("rptadv_.*")
         .allowlist_var("RPTADV_.*")
