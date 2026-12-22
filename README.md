@@ -34,6 +34,25 @@ The [header](include/rptadvmedia/rptadvmedia.h) defines the ABI. The
 [Quality checks](QUALITY.md) cover the original provider admission,
 rollback, file decoding, stream and error cases.
 
+## Preparing an open file
+
+The additional `rptadv_media_open_readonly_fd_v1` symbol requires
+`librptadvmedia-dev` and `librptadvmedia1` version `0.1.0~alpha3-1` or newer.
+The v1 table and SONAME are unchanged. Existing callers can keep using
+their original APIs.
+
+Pass a fresh, authorized read-only descriptor for a regular file on a
+preparation worker. The caller owns the descriptor and may close it once
+the call returns. Leave the shared offset untouched until the stream
+closes. Use the original table for stepping and closing the stream.
+
+The selected File provider must also export
+`rptadv_file_adapter_open_readonly_fd_v1` from the library that owns its
+callbacks. Clients requiring this operation must depend on a capable File
+provider. An older provider can still open ordinary paths. A descriptor
+request it cannot serve returns `RPTADV_MEDIA_INCOMPATIBLE_ADAPTER`
+without trying a pathname.
+
 ## Fluent catalog callers
 
 The [catalog header](include/rptadvmedia/rptadvmedia_catalog.h) adds a separate

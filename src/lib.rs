@@ -88,6 +88,23 @@ unsafe extern "C" fn open_file(
     unsafe { open(owner, Request::File(path), cancel, out) }
 }
 
+/// Open an already-authorized read-only regular descriptor on the existing file context.
+///
+/// # Safety
+/// The v1 owner and cancellation are live, the handle output is exclusive and
+/// writable, and the caller keeps the borrowed descriptor open for this call.
+/// Leave the shared file offset to the provider until the stream closes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rptadv_media_open_readonly_fd_v1(
+    owner: *const c_void,
+    fd: std::ffi::c_int,
+    cancel: *const rptadv_media_cancellation,
+    out: *mut *mut c_void,
+) -> i32 {
+    // SAFETY: standard v1 borrowed arguments, with no filesystem path.
+    unsafe { open(owner, Request::ReadonlyFd(fd), cancel, out) }
+}
+
 /// Open a borrowed ABI 3 speech request without changing its wording.
 unsafe extern "C" fn open_speech(
     owner: *const c_void,

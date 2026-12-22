@@ -366,3 +366,35 @@ fn reject_invalid_stream_arguments_and_clear_the_event_before_use() {
         api.destroy.unwrap()(owner);
     }
 }
+
+#[test]
+fn readonly_fd_rejects_unbacked_and_mixed_provider_tables() {
+    use std::{fs::File, io::Seek, os::fd::AsRawFd};
+
+    let mut source = File::open("Cargo.toml").unwrap();
+    let fd = source.as_raw_fd();
+    let (mut file, speech) = providers();
+    // The signature is correct, but this callback belongs to the test executable.
+    file.step_stream = Some(step);
+    let settings = programs(b"ffmpeg", b"speech", 30_000);
+    let mut mixed = ptr::null_mut();
+    let api = api();
+    // SAFETY: both tables and the borrowed file stay live through each open.
+    unsafe {
+        assert_eq!(
+            api.create.unwrap()(&file, &speech, &settings, &mut mixed),
+            RPTADV_MEDIA_OK
+        );
+        // The existing in-process provider has no FD entry point of its own.
+        for context in [owner(), mixed] {
+            let mut stream = ptr::dangling_mut();
+            assert_eq!(
+                rptadv_media_open_readonly_fd_v1(context, fd, &token(), &mut stream),
+                RPTADV_MEDIA_INCOMPATIBLE_ADAPTER
+            );
+            assert!(stream.is_null());
+            api.destroy.unwrap()(context);
+            assert_eq!(source.stream_position().unwrap(), 0);
+        }
+    }
+}

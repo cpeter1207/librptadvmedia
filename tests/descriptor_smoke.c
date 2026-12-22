@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /** @file Exercise the dynamic v1 entry point and the two installed providers. */
+#define _GNU_SOURCE
 #include <rptadvmedia/rptadvmedia.h>
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <string.h>
+#include <unistd.h>
 
 static int compatible(const struct rptadv_media_descriptor *api)
 {
@@ -17,7 +21,7 @@ static uint32_t cancelled(const void *context)
     return context == NULL;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     const struct rptadv_media_descriptor *api = rptadv_media_descriptor_v1();
     if (!compatible(api)) {
@@ -43,9 +47,20 @@ int main(void)
     }
     const struct rptadv_media_cancellation cancel = {NULL, cancelled};
     const struct rptadv_media_speech_request request = {"Test", "unused", 100, 0};
-    int ok = api->open_file(owner, "unused", &cancel, &stream) == RPTADV_MEDIA_CANCELLED &&
+    /* The smoke client directly links both providers. Check the optional operation
+     * against this installed pair without invoking the adapter symbol ourselves. */
+    const int32_t expected = dlsym(RTLD_DEFAULT, "rptadv_file_adapter_open_readonly_fd_v1")
+                                 ? RPTADV_MEDIA_CANCELLED : RPTADV_MEDIA_INCOMPATIBLE_ADAPTER;
+    int fd = argc > 0 ? open(argv[0], O_RDONLY | O_CLOEXEC) : -1;
+    int ok = fd >= 0 &&
+             rptadv_media_open_readonly_fd_v1(owner, fd, &cancel, &stream) == expected &&
+             !stream && lseek(fd, 0, SEEK_CUR) == 0 &&
+             api->open_file(owner, "unused", &cancel, &stream) == RPTADV_MEDIA_CANCELLED &&
              !stream && api->open_speech(owner, &request, &cancel, &stream) == RPTADV_MEDIA_CANCELLED &&
              !stream;
+    if (fd >= 0 && close(fd) != 0) {
+        ok = 0;
+    }
     api->close_stream(stream);
     api->destroy(owner);
     return ok ? 0 : 5;
