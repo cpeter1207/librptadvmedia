@@ -14,7 +14,7 @@ PKG_CONFIG ?= pkg-config
 
 PACKAGE := librptadvmedia
 CRATE := rptadvmedia
-PACKAGE_VERSION ?= 0.1.0-alpha.2
+PACKAGE_VERSION ?= 0.1.0-alpha.3
 SOVERSION := 1
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -32,7 +32,7 @@ PROJECTION_HEADER := include/rptadvmedia/rptadvmedia_projection.h
 PUBLIC_HEADERS := $(HEADER) $(CATALOG_HEADER) $(PROJECTION_HEADER)
 RUST_SOURCES := build.rs $(PUBLIC_HEADERS) $(wildcard src/*.rs src/messages/*.rs src/catalog/*.rs)
 ADAPTER_LIBDIR ?= /usr/lib/$(shell dpkg-architecture -qDEB_HOST_MULTIARCH)/rpt_advanced
-ADAPTER_FLAGS = -L$(ADAPTER_LIBDIR) -lrptadv_file_adapter -lrptadv_speech_adapter
+ADAPTER_FLAGS = -L$(ADAPTER_LIBDIR) -lrptadv_file_adapter -lrptadv_speech_adapter -ldl
 export LIBRARY_PATH := $(ADAPTER_LIBDIR)$(if $(LIBRARY_PATH),:$(LIBRARY_PATH))
 export LD_LIBRARY_PATH := $(ADAPTER_LIBDIR)$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH))
 PC_TEMPLATE := rptadvmedia.pc.in
@@ -55,7 +55,18 @@ COVERAGE_TOOLCHAIN ?= nightly-2025-06-24
 COVERAGE_DIR = build/coverage
 COVERAGE_TARGET_DIR = build/llvm-cov-target
 COVERAGE_JSON = $(COVERAGE_DIR)/coverage.json
-COVERAGE_PRODUCTION_ROOT = $(CURDIR)/src
+RPTADV_INCLUDE_DIR ?= /usr/include
+COVERAGE_STAMP = $(PYTHON) tools/coverage_stamp.py
+COVERAGE_INPUTS = "$(COVERAGE_TOOLCHAIN)" "$(COVERAGE_JSON)" \
+	"$(ADAPTER_LIBDIR)/librptadv_file_adapter.so" "$(ADAPTER_LIBDIR)/librptadv_file_adapter.so.2" \
+	"$(ADAPTER_LIBDIR)/librptadv_speech_adapter.so" "$(ADAPTER_LIBDIR)/librptadv_speech_adapter.so.2" \
+	"$(RPTADV_INCLUDE_DIR)/rpt_advanced/file/rptadv_file_adapter.h" \
+	"$(RPTADV_INCLUDE_DIR)/rpt_advanced/file/rptadv_media_types.h" \
+	"$(RPTADV_INCLUDE_DIR)/rpt_advanced/speech/rptadv_speech_adapter.h" \
+	"$(RPTADV_INCLUDE_DIR)/rpt_advanced/speech/rptadv_media_types.h" \
+	"$(ENGLISH)" "$$(command -v ffmpeg)" "$$(command -v cc)"
+PACKAGE_BUILD_OPTIONS = $(DEB_BUILD_OPTIONS)
+export PYTHONDONTWRITEBYTECODE := 1
 QUALITY_BASE_IMAGE ?= ghcr.io/cpeter1207/rpt-advanced-quality-debian13:latest
 QUALITY_IMAGE ?= $(PACKAGE)-quality:local
 QUALITY_LAUNCHER = tools/run-in-quality-container.sh
@@ -64,7 +75,7 @@ QUALITY_LAUNCHER = tools/run-in-quality-container.sh
 # versioned and linker symlinks for Debian and pkg-config consumers.
 SONAME_RUSTFLAGS = $(RUSTFLAGS) -C link-arg=-Wl,-soname,$(LIBRARY_BASENAME).so.$(SOVERSION)
 
-.PHONY: all quality lint static-analysis docs rustdoc test coverage install install-check \
+.PHONY: all quality lint static-analysis docs rustdoc test test-c-abi coverage coverage-generate coverage-host install install-check \
 	debian-package-check dist distcheck platform-verify ci quality-image container-coverage clean FORCE
 
 all: $(LIBRARY_VERSIONED) $(LIBRARY_SONAME) $(LIBRARY_LINK)
@@ -95,11 +106,15 @@ quality: lint static-analysis docs
 lint:
 	$(CARGO_FMT) --check
 	$(SHELLCHECK) tools/run-in-quality-container.sh
+	ruff check tests tools
+	ruff format --check tests tools
+	$(PYTHON) tests/test_coverage_stamp.py
 
 static-analysis:
 	$(CARGO_CLIPPY) --all-targets --all-features -- -D warnings
 	$(CPPCHECK) --force --check-level=exhaustive --enable=warning,style,performance,portability \
-		--error-exitcode=1 --std=c11 -Iinclude $(C_SMOKE_SOURCE) $(CATALOG_SMOKE_SOURCE)
+		--error-exitcode=1 --std=c11 -Iinclude $(C_SMOKE_SOURCE) $(CATALOG_SMOKE_SOURCE) \
+		tests/readonly_fd_provider.c
 
 docs: rustdoc | build
 	$(DOXYGEN) Doxyfile
@@ -110,9 +125,11 @@ rustdoc:
 
 test:
 	$(CARGO) test --all-targets --locked
-	$(MAKE) $(C_SMOKE_BINARY) $(CATALOG_SMOKE_BINARY)
-	./$(C_SMOKE_BINARY)
-	./$(CATALOG_SMOKE_BINARY) "$(ENGLISH)"
+	+$(MAKE) test-c-abi
+
+test-c-abi: $(C_SMOKE_BINARY) $(CATALOG_SMOKE_BINARY)
+	LD_LIBRARY_PATH="$(CURDIR)/build:$$LD_LIBRARY_PATH" ./$(C_SMOKE_BINARY)
+	LD_LIBRARY_PATH="$(CURDIR)/build:$$LD_LIBRARY_PATH" ./$(CATALOG_SMOKE_BINARY) "$(ENGLISH)"
 
 $(CATALOG_SMOKE_BINARY): $(CATALOG_SMOKE_SOURCE) $(CATALOG_HEADER) $(PROJECTION_HEADER) $(LIBRARY_LINK) | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude $< -Lbuild \
@@ -122,14 +139,28 @@ $(C_SMOKE_BINARY): $(C_SMOKE_SOURCE) $(HEADER) $(LIBRARY_LINK) | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iinclude $< -Lbuild \
 		-l$(CRATE) $(ADAPTER_FLAGS) -Wl,-rpath,'$$ORIGIN' -o $@
 
-# Native Debian 13 amd64 only: audit the JSON rather than trusting a human
-# summary, and exclude the in-tree Rust test module from production coverage.
-coverage:
+# Keep the source and fixture identity from before instrumentation. A failed
+# suite or an incomplete production report must not leave a reusable stamp.
+coverage-host:
+	test "$(DEBIAN_ARCH)" = amd64
+	test "$$(dpkg --print-architecture)" = amd64
+
+coverage-generate: coverage-host
 	rm -rf $(COVERAGE_DIR) $(COVERAGE_TARGET_DIR)
 	mkdir -p $(COVERAGE_DIR)
-	RUSTUP_TOOLCHAIN=$(COVERAGE_TOOLCHAIN) CARGO_LLVM_COV_TARGET_DIR=$(abspath $(COVERAGE_TARGET_DIR)) \
-		$(CARGO_LLVM_COV) --all-targets --locked --branch --json --output-path $(COVERAGE_JSON)
-	$(PYTHON) -c 'import json, os, sys; report=json.load(open(sys.argv[1], encoding="utf-8")); root=os.path.realpath(sys.argv[2]); files={}; [files.setdefault(path, entry["summary"]) for datum in report.get("data", []) for entry in datum.get("files", []) for path in (os.path.realpath(entry["filename"]),) if os.path.commonpath((root,path)) == root and "{}tests{}".format(os.path.sep,os.path.sep) not in path]; failures=[(path,metric,summary.get(metric,{})) for path,summary in sorted(files.items()) for metric in ("lines","branches") if not isinstance(summary.get(metric),dict) or summary[metric].get("covered") != summary[metric].get("count")]; print("verified production coverage for {} source files".format(len(files))); [print("{}: {} {}/{}".format(path,metric,values.get("covered","missing"),values.get("count","missing")),file=sys.stderr) for path,metric,values in failures]; raise SystemExit(1 if not files or failures else 0)' $(COVERAGE_JSON) $(COVERAGE_PRODUCTION_ROOT)
+	set -eu; inputs_hash=$$($(COVERAGE_STAMP) inputs $(COVERAGE_INPUTS)); \
+		RUSTUP_TOOLCHAIN=$(COVERAGE_TOOLCHAIN) CARGO_LLVM_COV_TARGET_DIR=$(abspath $(COVERAGE_TARGET_DIR)) \
+		$(CARGO_LLVM_COV) --all-targets --locked --branch --json --output-path $(COVERAGE_JSON); \
+		$(COVERAGE_STAMP) record $(COVERAGE_INPUTS) "$$inputs_hash"
+
+# Keep simultaneous goals ordered even when make runs recipes in parallel.
+ifneq (,$(filter platform-verify ci,$(MAKECMDGOALS)))
+coverage: platform-verify
+else ifneq (,$(filter coverage-generate,$(MAKECMDGOALS)))
+coverage: coverage-generate
+endif
+coverage: coverage-host
+	$(COVERAGE_STAMP) verify $(COVERAGE_INPUTS)
 
 quality-image:
 	docker image pull $(QUALITY_BASE_IMAGE)
@@ -137,7 +168,7 @@ quality-image:
 		--file containers/quality.Dockerfile containers
 
 container-coverage: quality-image
-	RPTADV_CONTAINER_PULL=0 sh $(QUALITY_LAUNCHER) $(QUALITY_IMAGE) $(MAKE) coverage
+	RPTADV_CONTAINER_PULL=0 sh $(QUALITY_LAUNCHER) $(QUALITY_IMAGE) $(MAKE) coverage-generate
 
 install: all $(PC_FILE)
 	install -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PREFIX)/include/rptadvmedia \
@@ -150,7 +181,9 @@ install: all $(PC_FILE)
 
 # The standalone validator needs neither file nor speech provider symbols.
 # $(1) is the installed root and $(2) is its architecture-specific library directory.
-define check_catalog
+define check_interfaces
+	cmp $(HEADER) $(1)/usr/include/rptadvmedia/$(notdir $(HEADER))
+	$(READELF) --dyn-syms --wide $(2)/$(notdir $(LIBRARY_SONAME)) | grep -w rptadv_media_open_readonly_fd_v1
 	cmp $(CATALOG_HEADER) $(1)/usr/include/rptadvmedia/$(notdir $(CATALOG_HEADER))
 	cmp $(PROJECTION_HEADER) $(1)/usr/include/rptadvmedia/$(notdir $(PROJECTION_HEADER))
 	$(READELF) --dyn-syms --wide $(2)/$(notdir $(LIBRARY_SONAME)) | grep -w rptadv_media_catalog_descriptor_v1
@@ -179,12 +212,12 @@ install-check: all
 		$(C_SMOKE_SOURCE) $$(PKG_CONFIG_PATH=$(CURDIR)/build/stage/usr/lib/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(CURDIR)/build/stage $(PKG_CONFIG) --cflags --libs rptadvmedia) \
 		$(ADAPTER_FLAGS) -Wl,-rpath,$(CURDIR)/build/stage/usr/lib -o build/stage/descriptor-smoke
 	LD_LIBRARY_PATH="$(CURDIR)/build/stage/usr/lib:$$LD_LIBRARY_PATH" build/stage/descriptor-smoke
-	$(call check_catalog,$(CURDIR)/build/stage,$(CURDIR)/build/stage/usr/lib)
+	$(call check_interfaces,$(CURDIR)/build/stage,$(CURDIR)/build/stage/usr/lib)
 
 debian-package-check: dist
 	rm -rf $(DEBIAN_SOURCE_PARENT) $(DEBIAN_STAGE)
 	mkdir -p $(DEBIAN_SOURCE_PARENT)
-	build_root=$$(mktemp -d); \
+	set -eu; build_root=$$(mktemp -d); \
 	trap 'rm -rf "$$build_root"' EXIT; \
 	tar -C "$$build_root" -xzf build/$(PACKAGE)-$(PACKAGE_VERSION).tar.gz; \
 	source_dir="$$build_root/$(PACKAGE)-$(PACKAGE_VERSION)"; \
@@ -192,7 +225,7 @@ debian-package-check: dist
 		"$$source_dir"/debian/copyright "$$source_dir"/debian/*.docs \
 		"$$source_dir"/debian/*.install "$$source_dir"/debian/*.symbols "$$source_dir"/debian/source/*; \
 	chmod 0755 "$$source_dir"/debian/rules; \
-	cd "$$source_dir" && dpkg-buildpackage -us -uc -b; \
+	cd "$$source_dir" && DEB_BUILD_OPTIONS="$(PACKAGE_BUILD_OPTIONS)" dpkg-buildpackage -us -uc -b; \
 	cp "$$build_root"/*.deb "$(DEBIAN_OUTPUT_DIR)/"
 	test -f "$(DEBIAN_RUNTIME_DEB)"
 	test -f "$(DEBIAN_DEV_DEB)"
@@ -202,6 +235,7 @@ debian-package-check: dist
 	dpkg-deb --extract "$(DEBIAN_RUNTIME_DEB)" $(DEBIAN_STAGE)
 	dpkg-deb --extract "$(DEBIAN_DEV_DEB)" $(DEBIAN_STAGE)
 	version='$(DEBIAN_VERSION)'; test "$$(PKG_CONFIG_PATH=$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/pkgconfig $(PKG_CONFIG) --modversion rptadvmedia)" = "$${version%-*}"
+	test "$$(PKG_CONFIG_PATH=$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/pkgconfig $(PKG_CONFIG) --variable=abi_version rptadvmedia)" = '$(SOVERSION)'
 	test ! -e "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).a"
 	test -L "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).so"
 	$(READELF) -d "$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/$(LIBRARY_BASENAME).so.$(SOVERSION)" | grep -F '$(LIBRARY_BASENAME).so.$(SOVERSION)'
@@ -211,7 +245,7 @@ debian-package-check: dist
 		$(C_SMOKE_SOURCE) $$(PKG_CONFIG_PATH=$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH)/pkgconfig PKG_CONFIG_SYSROOT_DIR=$(CURDIR)/$(DEBIAN_STAGE) $(PKG_CONFIG) --cflags --libs rptadvmedia) \
 		$(ADAPTER_FLAGS) -Wl,-rpath,$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH) -o $(DEBIAN_STAGE)/descriptor-smoke
 	LD_LIBRARY_PATH="$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH):$$LD_LIBRARY_PATH" $(DEBIAN_STAGE)/descriptor-smoke
-	$(call check_catalog,$(CURDIR)/$(DEBIAN_STAGE),$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH))
+	$(call check_interfaces,$(CURDIR)/$(DEBIAN_STAGE),$(CURDIR)/$(DEBIAN_STAGE)/usr/lib/$(DEBIAN_MULTIARCH))
 
 dist: | build
 	rm -rf build/dist
@@ -233,7 +267,14 @@ distcheck: dist
 	tar -C build/dist-unpacked -xzf build/$(PACKAGE)-$(PACKAGE_VERSION).tar.gz
 	$(MAKE) -C build/dist-unpacked/$(PACKAGE)-$(PACKAGE_VERSION) install-check
 
-platform-verify: test install-check debian-package-check distcheck
+ifeq ($(DEBIAN_ARCH),amd64)
+platform-verify: coverage-generate
+	+$(MAKE) test-c-abi
+else
+platform-verify: test
+endif
+	# Only the nested package build has already passed its native suite.
+	+$(MAKE) PACKAGE_BUILD_OPTIONS="nocheck $(DEB_BUILD_OPTIONS)" install-check debian-package-check distcheck
 
 ci: quality platform-verify
 

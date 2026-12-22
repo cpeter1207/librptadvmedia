@@ -107,3 +107,41 @@ fn descriptor_file_decode_uses_host_reaper_and_retains_no_temporary_files() {
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
     fs::remove_dir(directory).unwrap();
 }
+
+#[test]
+fn readonly_fd_cancellation_matches_the_installed_file_capability() {
+    use std::{io::Seek, os::fd::AsRawFd};
+
+    let mut source = fs::File::open("Cargo.toml").unwrap();
+    let fd = source.as_raw_fd();
+    let (file, speech) = providers();
+    let settings = programs(b"ffmpeg", b"speech", 30_000);
+    let mut owner = ptr::null_mut();
+    let mut stream = ptr::dangling_mut();
+    let token = rptadv_media_cancellation {
+        context: ptr::dangling(),
+        is_cancelled: Some(cancelled),
+    };
+    let api = api();
+    // SAFETY: this test links the installed providers directly. Inspect the optional
+    // export independently for the expected status. Never call the returned address.
+    unsafe {
+        let name = c"rptadv_file_adapter_open_readonly_fd_v1";
+        let expected = if dlsym(ptr::null_mut(), name.as_ptr()).is_null() {
+            RPTADV_MEDIA_INCOMPATIBLE_ADAPTER
+        } else {
+            RPTADV_MEDIA_CANCELLED
+        };
+        assert_eq!(
+            api.create.unwrap()(&file, &speech, &settings, &mut owner),
+            RPTADV_MEDIA_OK
+        );
+        assert_eq!(
+            rptadv_media_open_readonly_fd_v1(owner, fd, &token, &mut stream),
+            expected
+        );
+        assert!(stream.is_null());
+        api.destroy.unwrap()(owner);
+    }
+    assert_eq!(source.stream_position().unwrap(), 0);
+}

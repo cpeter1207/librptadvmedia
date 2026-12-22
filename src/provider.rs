@@ -7,6 +7,10 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+#[path = "tests/provider.rs"]
+mod tests;
+
 /// Each program has a separate provider context. Streams retain just their own.
 pub(super) struct NativeMediaPreparer {
     file_api: FileDescriptor,
@@ -172,6 +176,9 @@ impl NativeMediaPreparer {
                     &mut handle,
                 )
             }),
+            Request::ReadonlyFd(fd) => {
+                (&self.file, self.open_readonly_fd(fd, cancel, &mut handle)?)
+            }
             Request::Speech(text) if !text.is_null() => (&self.speech, unsafe {
                 self.speech_api.open_speech.unwrap()(
                     self.speech.handle.as_ptr(),
@@ -197,10 +204,101 @@ impl NativeMediaPreparer {
         }
         Ok(stream)
     }
+    fn open_readonly_fd(
+        &self,
+        fd: std::ffi::c_int,
+        cancel: *const rptadv_media_cancellation,
+        out: *mut *mut c_void,
+    ) -> Result<i32, i32> {
+        let api = self.file_api;
+        let module = Module::loaded(api.open_file.unwrap() as *const () as *const c_void)?;
+        for callback in [
+            api.create.unwrap() as *const (),
+            api.destroy.unwrap() as *const (),
+            api.step_stream.unwrap() as *const (),
+            api.close_stream.unwrap() as *const (),
+        ] {
+            module.require_same_image(callback.cast())?;
+        }
+
+        // SAFETY: this handle comes from the selected existing image; no fallback
+        // to global lookup. A dependency's matching name is not a valid capability.
+        let symbol = unsafe {
+            dlsym(
+                module.handle.as_ptr(),
+                c"rptadv_file_adapter_open_readonly_fd_v1".as_ptr(),
+            )
+        };
+        module.require_same_image(symbol.cast_const())?;
+        type Open = unsafe extern "C" fn(
+            *const c_void,
+            std::ffi::c_int,
+            *const rptadv_media_cancellation,
+            *mut *mut c_void,
+        ) -> i32;
+        // SAFETY: this provider owns the context and publishes the named v1 ABI.
+        let open = unsafe { std::mem::transmute::<*mut c_void, Open>(symbol) };
+        Ok(unsafe { open(self.file.handle.as_ptr(), fd, cancel, out) })
+    }
+}
+
+/// Temporary reference to the file provider already pinned by the facade caller.
+struct Module {
+    handle: NonNull<c_void>,
+    base: *mut c_void,
+}
+
+fn image(symbol: *const c_void) -> Result<Dl_info, i32> {
+    let mut info = std::mem::MaybeUninit::uninit();
+    // SAFETY: dladdr only queries this address and writes one Dl_info on success.
+    if symbol.is_null() || unsafe { dladdr(symbol, info.as_mut_ptr()) } == 0 {
+        return Err(RPTADV_MEDIA_INCOMPATIBLE_ADAPTER);
+    }
+    Ok(unsafe { info.assume_init() })
+}
+
+/// A null name would select the process instead of the owner of the File callback.
+fn require_image_name(name: *const c_char) -> Result<(), i32> {
+    if name.is_null() {
+        return Err(RPTADV_MEDIA_INCOMPATIBLE_ADAPTER);
+    }
+    Ok(())
+}
+
+impl Module {
+    fn loaded(callback: *const c_void) -> Result<Self, i32> {
+        let owner = image(callback)?;
+        require_image_name(owner.dli_fname)?;
+        // SAFETY: the name was supplied by the loader. NOLOAD cannot introduce a DSO.
+        let handle = unsafe {
+            dlopen(
+                owner.dli_fname,
+                (RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL) as i32,
+            )
+        };
+        Ok(Self {
+            handle: NonNull::new(handle).ok_or(RPTADV_MEDIA_INCOMPATIBLE_ADAPTER)?,
+            base: owner.dli_fbase,
+        })
+    }
+
+    fn require_same_image(&self, symbol: *const c_void) -> Result<(), i32> {
+        (image(symbol)?.dli_fbase == self.base)
+            .then_some(())
+            .ok_or(RPTADV_MEDIA_INCOMPATIBLE_ADAPTER)
+    }
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        // SAFETY: each successful NOLOAD acquires one temporary loader reference.
+        unsafe { dlclose(self.handle.as_ptr()) };
+    }
 }
 
 pub(super) enum Request {
     File(*const c_char),
+    ReadonlyFd(std::ffi::c_int),
     Speech(*const rptadv_media_speech_request),
 }
 

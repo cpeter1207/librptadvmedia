@@ -76,6 +76,21 @@ struct rptadv_media_descriptor {
 /** @brief Borrow the immutable v1 descriptor until library unload. */
 const struct rptadv_media_descriptor *rptadv_media_descriptor_v1(void);
 
+/** @brief Open an authorized, read-only regular file on a preparation worker.
+ *
+ * Keep fd open through this call. The caller owns fd and may close it on
+ * return. The provider's duplicate shares its offset, so avoid reads or seeks
+ * on the same open file description until the stream closes. Use the v1 table
+ * to step and close a successful stream.
+ *
+ * @return RPTADV_MEDIA_INCOMPATIBLE_ADAPTER when the selected File provider
+ * lacks the operation or the callbacks belong to different libraries.
+ * Failure leaves no stream and never retries by pathname.
+ */
+int32_t rptadv_media_open_readonly_fd_v1(
+    const void *owner, int fd, const struct rptadv_media_cancellation *cancel,
+    void **stream);
+
 #ifdef __cplusplus
 }
 #endif

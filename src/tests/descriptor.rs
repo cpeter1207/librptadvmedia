@@ -186,6 +186,9 @@ fn second_provider_creation_failure_destroys_only_the_first_owned_context() {
 #[path = "native.rs"]
 mod native;
 
+#[path = "readonly_fd.rs"]
+mod readonly_fd;
+
 #[path = "stream.rs"]
 mod stream;
 

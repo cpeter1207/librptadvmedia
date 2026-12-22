@@ -1,10 +1,21 @@
 # Quality checks
 
-`make quality` runs formatting, strict Clippy, C smoke-source analysis,
-Doxygen, and warning-free Rustdoc. `make test` runs Rust and C ABI tests.
-`make coverage` checks production Rust line and branch coverage on Debian 13
-amd64. `make platform-verify` checks staged installation, Debian packages, and
-the source archive on each native Debian 13 architecture.
+`make quality` runs formatting, strict Clippy, ShellCheck, Ruff, evidence
+tests, C smoke-source analysis, Doxygen and warning-free Rustdoc. Use
+`make test` for a standalone Rust and C ABI run outside qualification.
+
+Run `make platform-verify` once on each native Debian 13 architecture.
+AMD64 runs the complete Rust suite under branch instrumentation and checks
+100% production line and branch coverage. ARM64 runs the ordinary Rust suite.
+Both run the C clients and the staged, packaged and source archive checks.
+Only the nested Debian build uses `nocheck` after its suite has passed.
+An independent Debian build keeps its usual test behavior.
+
+On AMD64 follow with `make coverage` in the same workspace. This rechecks
+the production inventory and totals against the report and its recorded
+inputs without invoking Cargo. Missing, modified or mismatched evidence
+fails verification. For a separate instrumented Rust run use
+`make coverage-generate`. That target replaces the previous evidence.
 
 The required GitHub pull request gate runs those checks through the shared
 workflow. Run local targeted checks in the project-owned labeled container
@@ -31,6 +42,22 @@ The C smoke test exercises both installed DSOs through the same public
 v1 descriptor before installation, after staging, and in the built Debian
 packages. Production accepts the caller's tables and has no static copy
 of either adapter.
+
+## Read-only file descriptors
+
+Run `cargo test --locked --lib -- readonly_fd_` with both signed adapter
+libraries on the test link and loader paths. The installed File provider
+without this operation must return `RPTADV_MEDIA_INCOMPATIBLE_ADAPTER`.
+A capable provider must honor cancellation. Both outcomes leave the caller's
+descriptor open at its original offset. Also reject a table whose callbacks
+belong to different libraries.
+
+The native Rust test compiles [a private ABI 3 provider](tests/readonly_fd_provider.c)
+with `cc` and loads it locally. It checks PCM from an unlinked file, owner
+retirement and stream closure independently of the installed adapter's
+capabilities. Verify actual decoding separately with the matched File
+provider. The staged and packaged C checks exercise the new export using
+the installed headers and retain the original descriptor checks.
 
 ## Fluent contract
 
